@@ -23,6 +23,9 @@
 #include "qcm_sha1.h"
 #include "qosa_rtc.h"
 #include "qcm_utils.h"
+#if (defined(CONFIG_QOSA_BK7238_PLATFORM_FUNC) ||defined(CONFIG_QOSA_BK7258_PLATFORM_FUNC) || defined(CONFIG_QOSA_ECR6600_PLATFORM_FUNC)) 
+#include "qosa_wlan.h"
+#endif
 #include "unirtos_app_init_registry.h"
 
 #ifdef CONFIG_QCM_VTLS_FUNC
@@ -98,7 +101,66 @@ typedef struct
 
 // Client context
 static mqtt_aliot_demo_ctx_t *g_mqtt_aliot_ctx = QOSA_NULL;
+#if (defined(CONFIG_QOSA_BK7258_PLATFORM_FUNC) || defined(CONFIG_QOSA_BK7238_PLATFORM_FUNC) || defined(CONFIG_QOSA_ECR6600_PLATFORM_FUNC)) 
 
+static qosa_sem_t  wifi_sem = QOSA_NULL;
+
+static void unir_mqtt_aliot_app_wifi_event_cb(void *param)
+{
+    qosa_wlan_event_msg_t  *event_info = (qosa_wlan_event_msg_t *)param;
+
+    switch(event_info->event)
+    {
+    case QOSA_WLAN_EVT_STA_CONNECTED:
+        {
+            QLOGI("wlan connected!\n");
+        }
+        break;
+    case QOSA_WLAN_EVT_STA_GOT_IP:
+        {
+            QLOGI("wlan got ip!\n");
+            QLOGI("wifi_sem=%p\n", wifi_sem);
+            if(wifi_sem != QOSA_NULL)
+                qosa_sem_release(wifi_sem);
+        }
+        break;
+    case QOSA_WLAN_EVT_STA_DISCONNECTED:
+        {
+            QLOGI("wlan disconnected!\n");            
+        }
+        break;
+    case QOSA_WLAN_EVT_STA_PASSWORD_WRONG:
+    case QOSA_WLAN_EVT_STA_NO_AP_FOUND:
+    case QOSA_WLAN_EVT_STA_CONNECT_FAILED:
+        {
+            QLOGI("wlan connect failed!\n");
+        }
+        break;
+    default:
+        break;
+    }
+}
+static int unir_mqtt_aliot_app_wifi_active(void)
+{
+    qosa_wlan_network_t  wlan_cfg = {0};
+    qosa_wlan_sta_config_t sta_cfg = {0};
+    qosa_wlan_driver_init();
+
+    sta_cfg.dhcp_enabled = QOSA_TRUE;    
+    qosa_memcpy(sta_cfg.ssid, "cbq666", qosa_strlen("cbq666"));
+    qosa_memcpy(sta_cfg.pwd, "12345678", qosa_strlen("12345678"));
+    sta_cfg.ip.ipv4.addr_type = QOSA_WLAN_ADDR_TYPE_DHCP;
+
+    wlan_cfg.mode = QOSA_WLAN_MODE_STA;
+    wlan_cfg.sta_cfg = &sta_cfg;
+    
+    qosa_wlan_register_status_cb(unir_mqtt_aliot_app_wifi_event_cb);
+
+    qosa_wlan_start(&wlan_cfg);
+    
+    return 0;
+}
+#endif
 /*===========================================================================
  *  Functions
  ===========================================================================*/
@@ -216,8 +278,10 @@ static int unir_mqtt_aliot_demo_ctx_init(qcm_mqtt_config_t *mqtt_aliot_option)
 
     // Fill MQTT connection configuration parameters
     mqtt_aliot_option->version = QCM_MQTT_VERSION_V3_1_1;
+#if !(defined(CONFIG_QOSA_BK7238_PLATFORM_FUNC) ||defined(CONFIG_QOSA_BK7258_PLATFORM_FUNC) || defined(CONFIG_QOSA_ECR6600_PLATFORM_FUNC)) 
     mqtt_aliot_option->sim_id = ALIOT_BASIC_DEMO_SIMID;
     mqtt_aliot_option->pdp_cid = ALIOT_BASIC_DEMO_PDPID;
+#endif
     mqtt_aliot_option->kalive_time = ALIOT_BASIC_DEMO_KEEP_ALIVE;
     mqtt_aliot_option->delivery_time = ALIOT_BASIC_DEMO_DELIVERY_TIME;
     mqtt_aliot_option->delivery_cnt = ALIOT_BASIC_DEMO_DELIVERY_CNT;
@@ -374,7 +438,19 @@ static int unir_mqtt_aliot_demo_open(void)
 {
     int               ret = 0;
     qcm_mqtt_config_t mqtt_aliot_option = {0};  // MQTT configuration
-
+#if (defined(CONFIG_QOSA_BK7238_PLATFORM_FUNC) ||defined(CONFIG_QOSA_BK7258_PLATFORM_FUNC) || defined(CONFIG_QOSA_ECR6600_PLATFORM_FUNC)) 
+    
+    qosa_sem_create(&wifi_sem, 0);
+    QOSA_ASSERT(wifi_sem != QOSA_NULL);
+    QLOGI("wifi_sem=%p\n", wifi_sem);
+    if(unir_mqtt_aliot_app_wifi_active() != 0)
+    {
+        QLOGE("wlan error");
+        goto exit;
+    }
+    qosa_sem_wait(wifi_sem, QOSA_WAIT_FOREVER);
+    QLOGI("wlan actived!\n");
+#endif
     /* Initialize MQTT client default configuration */
     ret = qcm_mqtt_client_default_config(&mqtt_aliot_option);
     if (ret != QCM_MQTT_RES_OK)
@@ -882,4 +958,4 @@ void unirtos_aliyun_demo_init(void)
         return;
     }
 }
-UNIRTOS_APP_EXPORT(420,"ali_demo_test",unirtos_aliyun_demo_init);
+
